@@ -74,12 +74,19 @@ td.r{text-align:right;white-space:nowrap}
 /* ======== EDIT ME: theme + role names live here ======== */
 const THEME = { name: 'Night Town', tagline: 'Where the pack and the family share the same streets.' };
 const ROLES = {
-  wolf:     { name: 'Wolf',     plural: 'Wolves',     team: 'pack', blurb: 'You run with the pack. At night, pick who the pack takes out. Your packmates see your pick.', night: 'Pick who the pack takes out tonight.' },
-  seer:     { name: 'Seer',     team: 'town', blurb: 'At night, look into one player. Your phone tells you if they run with the pack.', night: 'Pick someone to look into.' },
-  doctor:   { name: 'Doctor',   team: 'town', blurb: 'At night, pick one player to protect. If the pack goes for them, they live.', night: 'Pick someone to protect.' },
-  villager: { name: 'Villager', team: 'town', blurb: 'Find the pack and vote them out. At night, pick who you suspect. It feeds the town\'s hunch.', night: 'Pick who you suspect.' }
+  wolf:      { name: 'Wolf', plural: 'Wolves', team: 'pack', blurb: 'You run with the pack. At night, pick who the pack takes out. Your packmates see your pick.', night: 'Pick who the pack takes out tonight.' },
+  seer:      { name: 'Seer', team: 'town', core: true, blurb: 'At night, look into one player. In the morning your phone tells you if they run with the pack.', night: 'Pick someone to look into.' },
+  doctor:    { name: 'Doctor', team: 'town', core: true, blurb: 'At night, pick one player to protect. If the pack goes for them, they live.', night: 'Pick someone to protect.' },
+  detective: { name: 'Detective', team: 'town', core: true, blurb: 'At night, tail one player. In the morning you learn who they picked. A pack member\'s pick lines up with the body.', night: 'Pick someone to tail.' },
+  villager:  { name: 'Villager', team: 'town', blurb: 'Find the pack and vote them out. At night, pick who you suspect. It feeds the town\'s hunch.', night: 'Pick who you suspect.' },
+  hunter:    { name: 'Hunter', team: 'town', extra: true, blurb: 'If you die, you take someone with you. Tell the narrator who. At night, pick who you suspect.', night: 'Pick who you suspect.' },
+  witch:     { name: 'Witch', team: 'town', extra: true, blurb: 'One healing potion and one poison for the whole game. At night you see who the pack is going for. Pick a player, then heal, poison, or do nothing.', night: 'Pick a player, then choose what to do.' },
+  bodyguard: { name: 'Bodyguard', team: 'town', extra: true, blurb: 'At night, guard one player. If the pack goes for them, you die in their place.', night: 'Pick someone to guard.' },
+  jester:    { name: 'Jester', team: 'jester', extra: true, blurb: 'You win alone if the town votes you out. Act suspicious, but not too suspicious. At night, pick who you suspect.', night: 'Pick who you suspect.' },
+  godfather: { name: 'Godfather', team: 'pack', extra: true, blurb: 'You lead the pack. Your pick breaks ties, and you look innocent to the Seer and the Detective.', night: 'Pick who the pack takes out tonight.' },
+  bartender: { name: 'Bartender', team: 'town', extra: true, blurb: 'At night, get one player drunk. Whatever they were going to do tonight fails.', night: 'Pick someone to get drunk.' }
 };
-const TEAMS = { pack: { name: 'The Pack', win: 'The pack has taken the town.' }, town: { name: 'The Town', win: 'The town has rooted out the pack.' } };
+const TEAMS = { pack: { name: 'The Pack', title: 'The Pack wins', win: 'The pack has taken the town.' }, town: { name: 'The Town', title: 'The Town wins', win: 'The town has rooted out the pack.' }, jester: { name: 'The Jester', title: 'The Jester wins', win: 'The town voted out the Jester. Exactly what they wanted.' } };
 /* Paste the Firebase web config here. Leave null for demo mode (tabs on one device). */
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyDnBKsWwQJM4HsBTJnG3MsNY7zn8SyMBTg",
@@ -140,9 +147,11 @@ const nameOf = id => id === 'skip' ? 'No one' : (S.room?.players?.[id]?.name || 
 const roleOf = id => R()?.roles?.[id];
 const isAlive = id => R()?.alive?.[id] !== false;
 const alive = () => players().filter(p => isAlive(p.id) && roleOf(p.id));
+const isPack = id => ROLES[roleOf(id)]?.team === 'pack';
 const isNarr = () => R()?.narrator === ME;
 const pickKey = () => { const r = R(); return r && (r.phase === 'night' ? 'n' + r.round : r.phase === 'vote' ? 'v' + r.round : null) };
 const pickOf = (id, k = pickKey()) => { const p = S.room?.picks?.[id]; return p && p.key === k ? p.target : null };
+const actOf = (id, k = pickKey()) => { const p = S.room?.picks?.[id]; return p && p.key === k ? p.act || null : null };
 const tally = list => Object.entries(list.reduce((m, t) => (m[t] = (m[t] || 0) + 1, m), {})).sort((a, b) => b[1] - a[1]);
 const roomPath = (...a) => ['rooms', S.code, ...a].join('/');
 
@@ -173,7 +182,7 @@ const LET = 'BCDFGHJKLMNPQRSTVWXZ';
 async function hostGame() {
   let code;
   for (let i = 0; i < 6; i++) { code = Array.from({ length: 4 }, () => LET[Math.random() * LET.length | 0]).join(''); if (!(await backend.get('rooms/' + code + '/state'))) break }
-  await backend.set('rooms/' + code + '/state', { narrator: ME, phase: 'lobby', round: 0, created: Date.now(), settings: { wolves: 1, seer: true, doctor: true, reveal: true } });
+  await backend.set('rooms/' + code + '/state', { narrator: ME, phase: 'lobby', round: 0, created: Date.now(), settings: { wolves: 1, seer: true, doctor: true, detective: false, reveal: true } });
   lset('nt_narr', JSON.stringify({ code, id: ME }));
   connect(code);
 }
@@ -181,46 +190,70 @@ function resumeNarr() { try { const n = JSON.parse(lget('nt_narr')); ME = n.id; 
 function suggestWolves(n) { return Math.max(1, Math.floor(n / 4)) }
 function deal() {
   const ps = players(), st = R().settings, n = ps.length;
-  const deck = [...Array(st.wolves).fill('wolf'), ...(st.seer ? ['seer'] : []), ...(st.doctor ? ['doctor'] : [])];
-  if (deck.length >= n) return toast('Not enough players for those roles');
+  const pack = st.godfather ? ['godfather', ...Array(Math.max(0, st.wolves - 1)).fill('wolf')] : Array(st.wolves).fill('wolf');
+  const deck = [...pack, ...Object.keys(ROLES).filter(k => (ROLES[k].core || ROLES[k].extra) && ROLES[k].team !== 'pack' && st[k])];
+  if (deck.length > n) return toast('Not enough players for those roles (' + deck.length + ' roles, ' + n + ' players)');
   if (st.wolves * 2 >= n) return toast('Too many ' + ROLES.wolf.plural + ': they\'d win right away. Lower it or add players.');
   while (deck.length < n) deck.push('villager');
   for (let i = deck.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [deck[i], deck[j]] = [deck[j], deck[i]] }
   const roles = {}, al = {}; ps.forEach((p, i) => { roles[p.id] = deck[i]; al[p.id] = true });
-  step({ phase: 'reveal', roles, alive: al, round: 0, log: [], night: null, verdict: null, winner: null });
+  step({ phase: 'reveal', roles, alive: al, round: 0, log: [], night: null, verdict: null, winner: null, hunter: null, witchUsed: null, nightDeaths: null });
+}
+function packLead(k) {
+  const a = alive().map(p => p.id), drunk = new Set(alive().filter(p => roleOf(p.id) === 'bartender').map(p => pickOf(p.id, k)).filter(Boolean));
+  const t = tally(a.filter(id => isPack(id) && !drunk.has(id)).map(id => pickOf(id, k)).filter(Boolean));
+  if (!t.length) return { target: null, split: false };
+  const top = t.filter(x => x[1] === t[0][1]).map(x => x[0]);
+  const gf = a.find(id => roleOf(id) === 'godfather' && !drunk.has(id)), gp = gf && pickOf(gf, k);
+  return { target: top.length > 1 && top.includes(gp) ? gp : top[0], split: top.length > 1, byGf: top.length > 1 && top.includes(gp) };
 }
 function nightOutcome() {
-  const k = 'n' + R().round, a = alive().map(p => p.id), by = r => a.filter(id => roleOf(id) === r);
-  const wolfT = tally(by('wolf').map(id => pickOf(id, k)).filter(Boolean));
-  const target = wolfT[0]?.[0] || null, split = wolfT.length > 1 && wolfT[0][1] === wolfT[1][1];
-  const saves = by('doctor').map(id => pickOf(id, k)).filter(Boolean);
-  const saved = target && saves.includes(target);
+  const k = 'n' + R().round, a = alive().map(p => p.id), by = r => a.filter(id => roleOf(id) === r), P = id => pickOf(id, k);
+  const drunk = [...new Set(by('bartender').map(P).filter(Boolean))], ok = id => !drunk.includes(id);
+  const { target, split, byGf } = packLead(k);
+  const saves = by('doctor').filter(ok).map(P).filter(Boolean);
+  const guards = by('bodyguard').filter(ok).map(id => ({ by: id, target: P(id) })).filter(x => x.target);
+  const used = R().witchUsed || {};
+  const witch = by('witch').filter(ok).map(id => ({ by: id, target: P(id), act: actOf(id, k) })).find(x => x.target && ((x.act === 'heal' && !used.heal) || (x.act === 'poison' && !used.poison))) || null;
+  const deaths = [], notes = [];
+  if (target) {
+    if (saves.includes(target)) notes.push('doctor');
+    else if (witch?.act === 'heal' && witch.target === target) notes.push('witch');
+    else { const g = guards.find(x => x.target === target && x.by !== target); if (g) { deaths.push(g.by); notes.push('guard') } else deaths.push(target) }
+  }
+  if (witch?.act === 'poison' && !deaths.includes(witch.target)) { deaths.push(witch.target); notes.push('poison') }
   return {
-    target, split, saved: !!saved, saves, victim: saved ? null : target,
-    seer: by('seer').map(id => ({ seer: id, target: pickOf(id, k), wolf: roleOf(pickOf(id, k)) === 'wolf' })),
-    hunch: tally(by('villager').map(id => pickOf(id, k)).filter(Boolean)).slice(0, 3),
-    missing: a.filter(id => !pickOf(id, k))
+    target, split: !!split, byGf: !!byGf, saves, guards, witch, drunk, deaths, notes,
+    seer: by('seer').map(id => ({ by: id, target: P(id), drunk: drunk.includes(id), pack: roleOf(P(id)) === 'wolf' })),
+    det: by('detective').map(id => ({ by: id, target: P(id), drunk: drunk.includes(id), saw: P(id) && roleOf(P(id)) !== 'godfather' ? P(P(id)) : null })),
+    hunch: tally(a.filter(id => ['villager', 'hunter', 'jester'].includes(roleOf(id))).map(P).filter(Boolean)).slice(0, 3),
+    missing: a.filter(id => !P(id))
   };
 }
 function winnerNow(al) {
-  const a = players().filter(p => al[p.id] !== false && roleOf(p.id)), w = a.filter(p => roleOf(p.id) === 'wolf').length;
+  const a = players().filter(p => al[p.id] !== false && roleOf(p.id)), w = a.filter(p => isPack(p.id)).length;
   return w === 0 ? 'town' : w >= a.length - w ? 'pack' : null;
 }
-function kill(id, cause) {
-  const al = { ...R().alive }, log = [...vals(R().log)];
-  if (id) { al[id] = false; log.push({ round: R().round, cause, id }) }
-  const w = winnerNow(al);
-  return { alive: al, log, winner: w || null };
+function kill(ids, cause) {
+  const al = { ...R().alive }, log = [...vals(R().log)]; let hunter = null;
+  ids.filter(Boolean).forEach(id => { if (al[id] === false) return; al[id] = false; log.push({ round: R().round, cause, id }); if (roleOf(id) === 'hunter') hunter = id });
+  const w = cause === 'vote' && ids[0] && roleOf(ids[0]) === 'jester' ? 'jester' : winnerNow(al);
+  return { alive: al, log, winner: w || null, hunter };
 }
+const deathList = () => Object.keys(R().nightDeaths || {});
+const endPhase = (k, normal) => k.winner && (k.winner === 'jester' || !k.hunter) ? 'over' : normal;
 const act = {
   startNight: () => step({ phase: 'night', round: (R().round || 0) + 1, night: null, verdict: null }),
-  endNight: () => { const o = nightOutcome(); step({ phase: 'dawn', night: o, outcome: o.victim || 'skip' }) },
-  revealMorning: () => { const v = R().outcome === 'skip' ? null : R().outcome, k = kill(v, 'night'); step({ ...k, phase: k.winner ? 'over' : 'morning', night: { ...R().night, died: v || null } }) },
+  endNight: () => { const o = nightOutcome(), u = { ...(R().witchUsed || {}) }; if (o.witch) u[o.witch.act] = true; step({ phase: 'dawn', night: o, nightDeaths: Object.fromEntries(o.deaths.map(id => [id, true])), witchUsed: u }) },
+  revealMorning: () => { const d = deathList(), k = kill(d, 'night'); step({ ...k, phase: endPhase(k, 'morning'), night: { ...R().night, died: d } }) },
   openVote: () => step({ phase: 'vote' }),
   closeVote: () => { const k = 'v' + R().round, t = tally(alive().map(p => pickOf(p.id, k)).filter(Boolean)); const top = t[0] && t[0][0] !== 'skip' && !(t[1] && t[1][1] === t[0][1]) ? t[0][0] : 'skip'; step({ phase: 'tally', verdict: { tally: t }, outcome: top }) },
-  revealVerdict: () => { const v = R().outcome === 'skip' ? null : R().outcome, k = kill(v, 'vote'); step({ ...k, phase: k.winner ? 'over' : 'verdict', verdict: { ...R().verdict, out: v || null } }) },
+  revealVerdict: () => { const v = R().outcome === 'skip' ? null : R().outcome, k = kill([v], 'vote'); step({ ...k, phase: endPhase(k, 'verdict'), verdict: { ...R().verdict, out: v || null } }) },
+  hunterShoot: t => { const k = kill([t], 'hunter'); step({ ...k, hunter: k.hunter, phase: endPhase(k, R().phase) }) },
+  hunterSkip: () => { const w = R().winner; step({ hunter: null, phase: w ? 'over' : R().phase }) },
+  toggleDeath: id => { const d = { ...(R().nightDeaths || {}) }; d[id] ? delete d[id] : d[id] = true; saveState({ nightDeaths: d }) },
   endGame: () => step({ phase: 'over', winner: R().winner || null }),
-  newGame: () => step({ phase: 'lobby', roles: null, alive: null, round: 0, night: null, verdict: null, winner: null, log: [] }),
+  newGame: () => step({ phase: 'lobby', roles: null, alive: null, round: 0, night: null, verdict: null, winner: null, log: [], hunter: null, witchUsed: null, nightDeaths: null }),
   toggleAlive: id => { const al = { ...R().alive, [id]: !isAlive(id) }; saveState({ alive: al, winner: winnerNow(al) || null }) },
   setRole: (id, r) => saveState({ roles: { ...R().roles, [id]: r } }),
   clearPick: id => backend.remove(roomPath('picks', id)),
@@ -245,10 +278,10 @@ async function join(code, name) {
   await backend.set('rooms/' + code + '/players/' + ME, { name, at: mine?.at || Date.now() });
   connect(code);
 }
-async function confirmPick() {
+async function confirmPick(a) {
   if (!S.sel) return;
   S.changing = false;
-  await backend.set(roomPath('picks', ME), { key: pickKey(), target: S.sel, at: Date.now() });
+  await backend.set(roomPath('picks', ME), { key: pickKey(), target: S.sel, at: Date.now(), act: a || 'pick' });
 }
 
 /* ---------- script for the narrator (loose cues) ---------- */
@@ -259,11 +292,11 @@ function script() {
     case 'lobby': return ['Welcome everyone to ' + esc(THEME.name) + '. Have them open the link and join with the code.', 'Set the number of ' + esc(ROLES.wolf.plural) + ', then deal roles.'];
     case 'reveal': return ['"Look at your phone in secret. Press and hold the card to see who you are."', 'Explain: at night <b>everyone</b> taps a player, so nobody gives themselves away.', 'When everyone has looked, start the first night.'];
     case 'night': return ['"Night falls on ' + esc(THEME.name) + '. Everyone close your eyes… and make your pick on your phone."', 'Optional: "' + esc(ROLES.wolf.plural) + ', open your eyes and find your pack." Then close.', 'Watch the check marks below. End the night when everyone has locked in.'];
-    case 'dawn': return [r.outcome && r.outcome !== 'skip' ? 'Paint the scene: how was <b>' + rn(r.outcome) + '</b> found? Where, what was left behind?' : n.saved ? 'Tension: the ' + esc(ROLES.wolf.plural) + ' struck, but the ' + esc(D) + ' got there first. Nobody dies.' : 'A quiet night. Let them wonder why.', 'When you\'re ready, show the morning on everyone\'s phone.'];
-    case 'morning': return ['Let the town talk. The town\'s hunch is on their phones.', 'Open the vote when the arguing peaks.'];
+    case 'dawn': { const d = deathList(); return [d.length ? 'Paint the scene: how was <b>' + d.map(rn).join('</b> and <b>') + '</b> found? Where, what was left behind?' : n.target ? 'Tension: the ' + esc(ROLES.wolf.plural) + ' struck, but someone got there first. Nobody dies.' : 'A quiet night. Let them wonder why.', 'When you\'re ready, show the morning on everyone\'s phone.'] }
+    case 'morning': return [...(r.hunter ? ['<b>' + rn(r.hunter) + '</b> was the ' + esc(ROLES.hunter.name) + '. Ask who they take with them, then pick it below.'] : []), 'Let the town talk. The town\'s hunch is on their phones.', 'Open the vote when the arguing peaks.'];
     case 'vote': return ['"Cast your vote on your phone. You can change it until I close the vote."', 'The tally updates live for everyone.'];
     case 'tally': return [r.outcome !== 'skip' ? 'Drag it out: last words from <b>' + rn(r.outcome) + '</b>?' : 'The town couldn\'t agree. Nobody hangs today.', 'Then reveal the verdict on the phones.'];
-    case 'verdict': return ['Close the day: "As the sun sets, the town goes home, a little emptier."', 'Start the next night.'];
+    case 'verdict': return [...(r.hunter ? ['<b>' + rn(r.hunter) + '</b> was the ' + esc(ROLES.hunter.name) + '. Ask who they take with them, then pick it below.'] : []), 'Close the day: "As the sun sets, the town goes home, a little emptier."', 'Start the next night.'];
     case 'over': return ['Announce: ' + esc(TEAMS[r.winner]?.win || 'The game is over.'), 'Everyone\'s role is now on their phones. Start a new game with the same players?'];
   }
   return [];
@@ -298,33 +331,39 @@ function header() {
 function pickGrid(ids, extra) {
   return `<div class="grid">${ids.map(id => `<button class="tile ${S.sel === id ? 'sel' : ''}" data-pick="${esc(id)}">${esc(nameOf(id))}${extra ? extra(id) : ''}</button>`).join('')}</div>`;
 }
+function shotNote() {
+  const r = R(); return vals(r.log).filter(l => l.cause === 'hunter' && l.round === r.round).map(l => `<p class="wolf">The ${esc(ROLES.hunter.name)} took ${esc(nameOf(l.id))} down with them.${r.settings?.reveal ? ' They were a ' + esc(ROLES[roleOf(l.id)]?.name) + '.' : ''}</p>`).join('');
+}
 function vPlayer() {
   const r = R(), me = S.room.players?.[ME], role = roleOf(ME), rd = ROLES[role], ph = r.phase;
   if (!me) return { html: header() + `<div class="card"><h2>You're not in this game</h2><p class="dim">${ph === 'lobby' ? 'You were removed from the room.' : 'This game already started.'}</p></div>`, dock: `<button id="bleave">Leave</button>` };
-  const pack = players().filter(p => roleOf(p.id) === 'wolf' && p.id !== ME);
+  const pack = players().filter(p => isPack(p.id) && p.id !== ME), inPack = isPack(ME);
   const roleCard = rd ? `<div class="reveal" id="rv" tabindex="0" role="button" aria-label="Hold to reveal your role">
      <div class="back"><div class="disp" style="font-size:30px">Press and hold</div><p class="dim">to see your role. Let go to hide it.</p></div>
      <div class="face" style="padding:18px"><div class="dim small">You are</div><div class="rname">${esc(rd.name)}</div><p>${esc(rd.blurb)}</p>
-     ${role === 'wolf' ? `<p class="wolf">${pack.length ? 'Your pack: ' + pack.map(p => esc(p.name)).join(', ') : 'You hunt alone.'}</p>` : ''}</div></div>` : '';
+     ${inPack ? `<p class="wolf">${pack.length ? 'Your pack: ' + pack.map(p => esc(p.name)).join(', ') : 'You hunt alone.'}</p>` : ''}</div></div>` : '';
   const dead = !isAlive(ME) && rd;
   let html = header(), dock = '';
   if (ph === 'lobby') html += `<div class="card"><h2>You're in, ${esc(me.name)}</h2><p class="dim">Waiting for the narrator to deal roles.</p></div><div class="card"><b>${players().length} in the room</b><p>${players().map(p => esc(p.name)).join(' · ')}</p></div>`;
   else if (ph === 'reveal') html += `<h2 style="margin:10px 0">Your secret role</h2>${roleCard}<p class="dim small">Keep your screen away from others.</p>`;
-  else if (ph === 'over') { const w = TEAMS[r.winner]; html += `<div class="card"><h2>${w ? esc(w.name) + ' win' : 'Game over'}</h2><p>${esc(w?.win || '')}</p>${rd && w ? `<p class="big">${rd.team === r.winner ? 'You won.' : 'You lost.'}</p>` : ''}</div><div class="card"><table>${players().filter(p => roleOf(p.id)).map(p => `<tr><td class="${isAlive(p.id) ? '' : 'dead'}">${esc(p.name)}</td><td class="r ${roleOf(p.id) === 'wolf' ? 'wolf' : ''}">${esc(ROLES[roleOf(p.id)]?.name)}</td></tr>`).join('')}</table></div>`; }
+  else if (ph === 'over') { const w = TEAMS[r.winner]; html += `<div class="card"><h2>${w ? esc(w.title) : 'Game over'}</h2><p>${esc(w?.win || '')}</p>${rd && w ? `<p class="big">${rd.team === r.winner ? 'You won.' : 'You lost.'}</p>` : ''}</div><div class="card"><table>${players().filter(p => roleOf(p.id)).map(p => `<tr><td class="${isAlive(p.id) ? '' : 'dead'}">${esc(p.name)}</td><td class="r ${isPack(p.id) ? 'wolf' : ''}">${esc(ROLES[roleOf(p.id)]?.name)}</td></tr>`).join('')}</table></div>`; }
   else if (dead && (ph === 'night' || ph === 'vote')) html += `<div class="card"><h2>You're out</h2><p class="dim">Stay quiet and enjoy the show. No peeking at others' phones.</p></div>`;
   else if (ph === 'night' || ph === 'vote') {
     const k = pickKey(), mine = pickOf(ME);
     if (S.selKey !== k) { S.selKey = k; S.sel = null; S.changing = false }
     const others = alive().map(p => p.id).filter(id => id !== ME);
     if (ph === 'night') {
-      const packPick = id => { const by = pack.filter(p => pickOf(p.id) === id); return role === 'wolf' && by.length ? `<span class="tag">${by.map(p => esc(p.name)).join(', ')}</span>` : '' };
+      const packPick = id => { const by = pack.filter(p => pickOf(p.id) === id); return inPack && by.length ? `<span class="tag">${by.map(p => esc(p.name)).join(', ')}</span>` : '' };
       if (mine && !S.changing) {
-        const sr = role === 'seer' ? `<p class="big">${esc(nameOf(mine))} ${roleOf(mine) === 'wolf' ? '<span class="wolf">runs with the pack.</span>' : 'is not with the pack.'}</p>` : '';
-        html += `<div class="card"><h2>Locked in</h2><p>Your pick: <b>${esc(nameOf(mine))}</b></p>${sr}${role === 'wolf' ? pickGrid(others, packPick) : ''}<p class="dim">Close your eyes and wait for the narrator.</p></div>`;
+        const wa = role === 'witch' ? { heal: ' (heal)', poison: ' (poison)' }[actOf(ME)] || ' (nothing)' : '';
+        html += `<div class="card"><h2>Locked in</h2><p>Your pick: <b>${esc(nameOf(mine))}</b>${wa}</p>${['seer', 'detective'].includes(role) ? '<p class="dim">Your answer comes in the morning.</p>' : ''}${inPack ? pickGrid(others, packPick) : ''}<p class="dim">Close your eyes and wait for the narrator.</p></div>`;
         dock = `<button class="ghost" id="bchange">Change pick</button>`;
       } else {
-        html += `<h2 style="margin:10px 0">Night ${r.round}</h2><p>${esc(rd?.night || 'Pick a player.')}</p>${pickGrid(others, packPick)}`;
-        dock = `<button class="primary" id="bconf" ${S.sel ? '' : 'disabled'}>${S.sel ? 'Lock in ' + esc(nameOf(S.sel)) : 'Tap a player'}</button>`;
+        const used = r.witchUsed || {}, lead = role === 'witch' ? packLead(k).target : null;
+        html += `<h2 style="margin:10px 0">Night ${r.round}</h2><p>${esc(rd?.night || 'Pick a player.')}</p>${role === 'witch' ? `<p class="wolf">${lead ? 'The pack is going for ' + esc(nameOf(lead)) + ' (so far).' : 'The pack hasn\'t picked yet.'}</p><p class="dim small">Heal ${used.heal ? 'used' : 'left'} · Poison ${used.poison ? 'used' : 'left'}</p>` : ''}${pickGrid(others, packPick)}`;
+        dock = role === 'witch' && S.sel
+          ? `<button data-wa="none">Nothing</button>${used.heal ? '' : '<button class="primary" data-wa="heal">Heal</button>'}${used.poison ? '' : '<button class="primary" data-wa="poison">Poison</button>'}`
+          : `<button class="primary" id="bconf" ${S.sel ? '' : 'disabled'}>${S.sel ? 'Lock in ' + esc(nameOf(S.sel)) : 'Tap a player'}</button>`;
       }
     } else {
       const t = tally(alive().map(p => pickOf(p.id)).filter(Boolean)), max = Math.max(1, ...t.map(x => x[1]));
@@ -334,15 +373,21 @@ function vPlayer() {
     }
   }
   else if (ph === 'dawn') html += `<div class="card"><h2>The sun is coming up</h2><p class="dim">Open your eyes and listen to the narrator.</p></div>`;
-  else if (ph === 'morning') { const n = r.night || {}; html += `<div class="card"><h2>${n.died ? esc(nameOf(n.died)) + ' was found dead' : 'Everyone made it through the night'}</h2>${n.died && r.settings?.reveal ? `<p>They were a <b>${esc(ROLES[roleOf(n.died)]?.name)}</b>.</p>` : ''}${n.died === ME ? '<p class="wolf">That\'s you. You\'re out.</p>' : ''}</div>
+  else if (ph === 'morning') { const n = r.night || {}, died = vals(n.died);
+     const mySeer = vals(n.seer).find(x => x.by === ME), myDet = vals(n.det).find(x => x.by === ME);
+     const priv = mySeer && mySeer.target ? (mySeer.drunk ? 'You were too drunk to see anything last night.' : `${esc(nameOf(mySeer.target))} ${mySeer.pack ? '<span class="wolf">runs with the pack.</span>' : 'is not with the pack.'}`)
+       : myDet && myDet.target ? (myDet.drunk ? 'You were too drunk to follow anyone last night.' : myDet.saw ? `${esc(nameOf(myDet.target))} went after <b>${esc(nameOf(myDet.saw))}</b> last night.` : `${esc(nameOf(myDet.target))} stayed home last night.`) : '';
+     html += `<div class="card"><h2>${died.length ? died.map(id => esc(nameOf(id))).join(' and ') + (died.length > 1 ? ' were' : ' was') + ' found dead' : 'Everyone made it through the night'}</h2>${r.settings?.reveal ? died.map(id => `<p>${esc(nameOf(id))} was a <b>${esc(ROLES[roleOf(id)]?.name)}</b>.</p>`).join('') : ''}${died.includes(ME) ? '<p class="wolf">That\'s you. You\'re out.</p>' : ''}${shotNote()}</div>
+     ${priv ? `<div class="card"><b>Only you can see this</b><p class="big">${priv}</p></div>` : ''}
      <div class="card"><b>The town's hunch</b><p class="dim small">Who the town suspected last night (anonymous).</p>${(n.hunch || []).length ? n.hunch.map(([id, c]) => `<div class="row"><span class="grow">${esc(nameOf(id))}</span><b>${c}</b></div>`).join('') : '<p class="dim">No hunches.</p>'}</div>`; }
   else if (ph === 'tally') html += `<div class="card"><h2>The votes are in</h2><p class="dim">Listen to the narrator.</p></div>`;
-  else if (ph === 'verdict') { const o = r.verdict?.out; html += `<div class="card"><h2>${o ? esc(nameOf(o)) + ' was voted out' : 'Nobody was voted out'}</h2>${o && r.settings?.reveal ? `<p>They were a <b>${esc(ROLES[roleOf(o)]?.name)}</b>.</p>` : ''}${o === ME ? '<p class="wolf">That\'s you. You\'re out.</p>' : ''}</div>`; }
+  else if (ph === 'verdict') { const o = r.verdict?.out; html += `<div class="card"><h2>${o ? esc(nameOf(o)) + ' was voted out' : 'Nobody was voted out'}</h2>${o && r.settings?.reveal ? `<p>They were a <b>${esc(ROLES[roleOf(o)]?.name)}</b>.</p>` : ''}${o === ME ? '<p class="wolf">That\'s you. You\'re out.</p>' : ''}${shotNote()}</div>`; }
   if (rd && ph !== 'reveal' && ph !== 'over' && ph !== 'lobby') html += `<details class="card"><summary>My role</summary><p></p>${roleCard}</details>`;
   if (!dock) dock = `<button class="ghost" id="bleave">Leave room</button>`;
   return { html, dock, bind() {
     document.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { S.sel = b.dataset.pick; render() });
-    $('#bconf') && ($('#bconf').onclick = confirmPick);
+    $('#bconf') && ($('#bconf').onclick = () => confirmPick());
+    document.querySelectorAll('[data-wa]').forEach(b => b.onclick = () => confirmPick(b.dataset.wa));
     $('#bchange') && ($('#bchange').onclick = () => { S.changing = true; S.sel = pickOf(ME); render() });
     $('#bleave') && ($('#bleave').onclick = leave);
     const rv = $('#rv'); if (rv) { const on = e => { e.preventDefault(); rv.classList.add('show') }, off = () => rv.classList.remove('show');
@@ -360,11 +405,19 @@ function vNarrator() {
   // results
   if (ph === 'dawn' && r.night) { const n = r.night;
     html += `<div class="card"><h2>Night ${r.round} results</h2>
-    <p>${n.target ? `The pack went for <b>${esc(nameOf(n.target))}</b>${n.split ? ' <span class="wolf">(pack split, first pick used)</span>' : ''}.` : 'The pack picked no one.'}</p>
-    ${n.saves?.length ? `<p>Protected: <b>${n.saves.map(id => esc(nameOf(id))).join(', ')}</b>${n.saved ? ' <span class="okc">Saved!</span>' : ''}</p>` : ''}
-    ${(n.seer || []).map(s => `<p>${esc(ROLES.seer.name)} checked <b>${s.target ? esc(nameOf(s.target)) : 'nobody'}</b>${s.target ? ': ' + (s.wolf ? '<span class="wolf">pack</span>' : 'not pack') : ''}</p>`).join('')}
-    <p>Town's hunch: ${n.hunch?.length ? n.hunch.map(([id, c]) => esc(nameOf(id)) + ' (' + c + ')').join(', ') : 'none'}</p>
-    <label for="sout">Who dies (you can change it)</label><select id="sout"><option value="skip">No one</option>${alive().map(p => `<option value="${esc(p.id)}" ${r.outcome === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>`; }
+    <p>${n.target ? `The pack went for <b>${esc(nameOf(n.target))}</b>${n.split ? ` <span class="wolf">(pack split${n.byGf ? ', ' + esc(ROLES.godfather.name) + ' decided' : ', first pick used'})</span>` : ''}.` : 'The pack picked no one.'}</p>
+    ${vals(n.drunk).length ? `<p>Drunk (actions failed): <b>${vals(n.drunk).map(id => esc(nameOf(id))).join(', ')}</b></p>` : ''}
+    ${vals(n.saves).length ? `<p>${esc(ROLES.doctor.name)} protected <b>${vals(n.saves).map(id => esc(nameOf(id))).join(', ')}</b>${vals(n.notes).includes('doctor') ? ' <span class="okc">Saved!</span>' : ''}</p>` : ''}
+    ${vals(n.guards).map(g => `<p>${esc(ROLES.bodyguard.name)} guarded <b>${esc(nameOf(g.target))}</b>${vals(n.notes).includes('guard') && g.target === n.target ? ' <span class="wolf">and died in their place</span>' : ''}</p>`).join('')}
+    ${n.witch ? `<p>${esc(ROLES.witch.name)} used ${n.witch.act === 'heal' ? 'the heal' : 'the poison'} on <b>${esc(nameOf(n.witch.target))}</b>${vals(n.notes).includes('witch') ? ' <span class="okc">Saved!</span>' : ''}</p>` : ''}
+    ${vals(n.seer).map(x => `<p>${esc(ROLES.seer.name)} checked <b>${x.target ? esc(nameOf(x.target)) : 'nobody'}</b>${x.drunk ? ' (drunk, saw nothing)' : x.target ? ': ' + (x.pack ? '<span class="wolf">pack</span>' : 'not pack') : ''}</p>`).join('')}
+    ${vals(n.det).map(x => `<p>${esc(ROLES.detective.name)} tailed <b>${x.target ? esc(nameOf(x.target)) : 'nobody'}</b>${x.drunk ? ' (drunk, saw nothing)' : x.target ? ': ' + (x.saw ? 'went after ' + esc(nameOf(x.saw)) : 'stayed home') : ''}</p>`).join('')}
+    <p>Town's hunch: ${vals(n.hunch).length ? vals(n.hunch).map(([id, c]) => esc(nameOf(id)) + ' (' + c + ')').join(', ') : 'none'}</p>
+    <b>Who dies tonight</b><p class="dim small">Pre-filled from the picks. Tap to change.</p>
+    <div class="grid">${alive().map(p => `<button class="tile ${r.nightDeaths?.[p.id] ? 'sel' : ''}" data-death="${esc(p.id)}">${esc(p.name)}<span class="tag">${r.nightDeaths?.[p.id] ? 'Dies' : 'Lives'}</span></button>`).join('')}</div></div>`; }
+  if (r.hunter) html += `<div class="card" style="border-color:var(--red)"><h2>${esc(nameOf(r.hunter))} was the ${esc(ROLES.hunter.name)}</h2><p>Who do they take with them?</p>
+    <select id="shunt">${alive().map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select><p></p>
+    <div class="row"><button class="primary grow" id="bshoot">Take them out</button><button id="bnoshoot">No one</button></div></div>`;
   if (ph === 'tally') {
     html += `<div class="card"><h2>Vote result</h2>${(r.verdict?.tally || []).map(([id, c]) => `<div class="row"><span class="grow">${esc(nameOf(id))}</span><b>${c}</b></div>`).join('') || '<p class="dim">No votes.</p>'}
     <label for="sout">Who's out (ties default to no one)</label><select id="sout"><option value="skip">No one</option>${alive().map(p => `<option value="${esc(p.id)}" ${r.outcome === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>`;
@@ -374,9 +427,12 @@ function vNarrator() {
   if (ph === 'lobby') {
     const n = ps.length, maxW = 6;
     html += `<div class="card"><b>Roles</b>
-    <div class="row" style="margin-top:8px"><span class="grow">${esc(ROLES.wolf.plural)} <span class="dim small">(suggested ${suggestWolves(n)})</span></span><button class="sm" data-w="-1">−</button><b style="width:2ch;text-align:center">${st.wolves}</b><button class="sm" data-w="1">+</button></div>
-    ${['seer', 'doctor'].map(x => `<div class="row" style="margin-top:8px"><span class="grow">${esc(ROLES[x].name)}</span><button class="sm" data-t="${x}">${st[x] ? 'On' : 'Off'}</button></div>`).join('')}
+    <div class="row" style="margin-top:8px"><span class="grow">${esc(ROLES.wolf.plural)} <span class="dim small">(suggested ${suggestWolves(n)}${st.godfather ? ', incl. ' + esc(ROLES.godfather.name) : ''})</span></span><button class="sm" data-w="-1">−</button><b style="width:2ch;text-align:center">${st.wolves}</b><button class="sm" data-w="1">+</button></div>
+    ${Object.keys(ROLES).filter(x => ROLES[x].core).map(x => `<div class="row" style="margin-top:8px"><span class="grow">${esc(ROLES[x].name)}</span><button class="sm" data-t="${x}">${st[x] ? 'On' : 'Off'}</button></div>`).join('')}
     <div class="row" style="margin-top:8px"><span class="grow">Show role when someone dies</span><button class="sm" data-t="reveal">${st.reveal ? 'On' : 'Off'}</button></div></div>`;
+    const ex = Object.keys(ROLES).filter(x => ROLES[x].extra), on = ex.filter(x => st[x]).length;
+    html += `<details class="card" ${S.extrasOpen ? 'open' : ''} id="extras"><summary><b>Extras</b> <span class="dim small">${on ? on + ' on' : 'fun characters'}</span></summary>
+    ${ex.map(x => `<div class="row" style="margin-top:12px;align-items:flex-start"><div class="grow"><b>${esc(ROLES[x].name)}</b><div class="dim small">${esc(ROLES[x].blurb)}</div></div><button class="sm" data-t="${x}">${st[x] ? 'On' : 'Off'}</button></div>`).join('')}</details>`;
     html += `<div class="card"><b>${n} player${n === 1 ? '' : 's'} joined</b>${n ? '' : '<p class="dim">Waiting for players…</p>'}<table>${ps.map(p => `<tr><td>${esc(p.name)}</td><td class="r"><button class="sm ghost" data-kick="${esc(p.id)}">Remove</button></td></tr>`).join('')}</table></div>`;
     return { html, dock: (vals(r.undo).length ? `<button id="bback" style="flex:0 0 auto">Back</button>` : `<button id="bhome" style="flex:0 0 auto">Back</button>`) + `<button class="primary" id="bdeal" ${n >= 3 ? '' : 'disabled'}>${n >= 3 ? 'Deal roles' : 'Need 3+ players'}</button>`, bind: bindN(maxW) };
   }
@@ -386,11 +442,11 @@ function vNarrator() {
   html += `<div class="card"><div class="row"><b class="grow">Players</b>${showPick ? `<span class="${done === alive().length ? 'okc' : 'wait'}">${done}/${alive().length} picked</span>` : ''}</div><table>
   ${ps.filter(p => roleOf(p.id)).map(p => { const pk = pickOf(p.id), a = isAlive(p.id);
     return `<tr><td class="${a ? '' : 'dead'}"><b>${esc(p.name)}</b><br><select class="sm" data-role="${esc(p.id)}" aria-label="Role">${Object.entries(ROLES).map(([key, x]) => `<option value="${key}" ${roleOf(p.id) === key ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></td>
-    <td>${showPick && a ? (pk ? `<span class="okc">✓</span> ${esc(nameOf(pk))}` : '<span class="wait">waiting</span>') : ''}</td>
+    <td>${showPick && a ? (pk ? `<span class="okc">✓</span> ${esc(nameOf(pk))}${roleOf(p.id) === 'witch' && ph === 'night' && actOf(p.id) !== 'none' ? ' (' + esc(actOf(p.id)) + ')' : ''}` : '<span class="wait">waiting</span>') : ''}</td>
     <td class="r">${showPick && pk ? `<button class="sm ghost" data-clear="${esc(p.id)}">Clear</button> ` : ''}<button class="sm ghost" data-alive="${esc(p.id)}">${a ? 'Kill' : 'Revive'}</button></td></tr>` }).join('')}
   </table></div>`;
   const log = vals(r.log);
-  if (log.length) html += `<div class="card"><b>History</b>${log.map(l => `<p class="small">${l.cause === 'night' ? 'Night' : 'Day'} ${l.round}: ${esc(nameOf(l.id))} (${esc(ROLES[roleOf(l.id)]?.name)}) ${l.cause === 'night' ? 'killed' : 'voted out'}</p>`).join('')}</div>`;
+  if (log.length) html += `<div class="card"><b>History</b>${log.map(l => `<p class="small">${l.cause === 'vote' ? 'Day' : 'Round'} ${l.round}: ${esc(nameOf(l.id))} (${esc(ROLES[roleOf(l.id)]?.name)}) ${{ night: 'killed at night', vote: 'voted out', hunter: 'shot by the ' + esc(ROLES.hunter.name) }[l.cause] || 'out'}</p>`).join('')}</div>`;
   html += `<div class="row" style="margin-top:20px">${ph !== 'over' ? '<button class="sm ghost" id="bend">End game now</button>' : ''}<button class="sm ghost" id="bnew">New game, same players</button><button class="sm ghost" id="bleave">Close room</button></div>`;
   const missing = showPick ? alive().length - done : 0;
   const primary = { reveal: ['startNight', 'Start night 1'], night: ['endNight', missing ? `End night (${missing} still picking)` : 'End night'], dawn: ['revealMorning', 'Show morning on phones'], morning: ['openVote', 'Open the vote'], vote: ['closeVote', missing ? `Close vote (${missing} not voted)` : 'Close vote'], tally: ['revealVerdict', 'Show verdict on phones'], verdict: ['startNight', 'Start night ' + (r.round + 1)], over: ['newGame', 'New game'] }[ph];
@@ -409,6 +465,10 @@ const bindN = maxW => () => {
   q('[data-role]', s => s.onchange = () => act.setRole(s.dataset.role, s.value));
   $('#sout') && ($('#sout').onchange = e => act.outcome(e.target.value));
   $('#bdeal') && ($('#bdeal').onclick = deal);
+  q('[data-death]', b => b.onclick = () => act.toggleDeath(b.dataset.death));
+  $('#bshoot') && ($('#bshoot').onclick = () => act.hunterShoot($('#shunt').value));
+  $('#bnoshoot') && ($('#bnoshoot').onclick = act.hunterSkip);
+  $('#extras') && ($('#extras').ontoggle = e => { S.extrasOpen = e.target.open });
   $('#bback') && ($('#bback').onclick = goBack);
   $('#bhome') && ($('#bhome').onclick = async () => { if (!players().length) { try { await backend.remove('rooms/' + S.code); localStorage.removeItem('nt_narr') } catch {} } leave() });
   $('#bscript') && ($('#bscript').onclick = () => { S.scriptOpen = !S.scriptOpen; lset('nt_script', S.scriptOpen ? '1' : '0'); render() });
