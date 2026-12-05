@@ -147,6 +147,16 @@ const tally = list => Object.entries(list.reduce((m, t) => (m[t] = (m[t] || 0) +
 const roomPath = (...a) => ['rooms', S.code, ...a].join('/');
 
 function toast(m) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.append(t); setTimeout(() => t.remove(), 2200) }
+function step(patch) {
+  const { undo, ...cur } = R();
+  return saveState({ ...patch, undo: [...vals(undo).slice(-9), cur] });
+}
+async function goBack() {
+  const u = vals(R().undo); if (!u.length) return;
+  const prev = u.pop(), next = { ...prev, undo: u };
+  S.room.state = next; render();
+  try { await backend.set(roomPath('state'), next) } catch (e) { toast('Could not save. Check your connection.') }
+}
 async function saveState(patch) {
   const next = { ...R(), ...patch }; S.room.state = next; render();
   try { await backend.set(roomPath('state'), next) } catch (e) { toast('Could not save. Check your connection.') }
@@ -177,7 +187,7 @@ function deal() {
   while (deck.length < n) deck.push('villager');
   for (let i = deck.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [deck[i], deck[j]] = [deck[j], deck[i]] }
   const roles = {}, al = {}; ps.forEach((p, i) => { roles[p.id] = deck[i]; al[p.id] = true });
-  saveState({ phase: 'reveal', roles, alive: al, round: 0, log: [], night: null, verdict: null, winner: null });
+  step({ phase: 'reveal', roles, alive: al, round: 0, log: [], night: null, verdict: null, winner: null });
 }
 function nightOutcome() {
   const k = 'n' + R().round, a = alive().map(p => p.id), by = r => a.filter(id => roleOf(id) === r);
@@ -203,14 +213,14 @@ function kill(id, cause) {
   return { alive: al, log, winner: w || null };
 }
 const act = {
-  startNight: () => saveState({ phase: 'night', round: (R().round || 0) + 1, night: null, verdict: null }),
-  endNight: () => { const o = nightOutcome(); saveState({ phase: 'dawn', night: o, outcome: o.victim || 'skip' }) },
-  revealMorning: () => { const v = R().outcome === 'skip' ? null : R().outcome, k = kill(v, 'night'); saveState({ ...k, phase: k.winner ? 'over' : 'morning', night: { ...R().night, died: v || null } }) },
-  openVote: () => saveState({ phase: 'vote' }),
-  closeVote: () => { const k = 'v' + R().round, t = tally(alive().map(p => pickOf(p.id, k)).filter(Boolean)); const top = t[0] && t[0][0] !== 'skip' && !(t[1] && t[1][1] === t[0][1]) ? t[0][0] : 'skip'; saveState({ phase: 'tally', verdict: { tally: t }, outcome: top }) },
-  revealVerdict: () => { const v = R().outcome === 'skip' ? null : R().outcome, k = kill(v, 'vote'); saveState({ ...k, phase: k.winner ? 'over' : 'verdict', verdict: { ...R().verdict, out: v || null } }) },
-  endGame: () => saveState({ phase: 'over', winner: R().winner || null }),
-  newGame: () => saveState({ phase: 'lobby', roles: null, alive: null, round: 0, night: null, verdict: null, winner: null, log: [] }),
+  startNight: () => step({ phase: 'night', round: (R().round || 0) + 1, night: null, verdict: null }),
+  endNight: () => { const o = nightOutcome(); step({ phase: 'dawn', night: o, outcome: o.victim || 'skip' }) },
+  revealMorning: () => { const v = R().outcome === 'skip' ? null : R().outcome, k = kill(v, 'night'); step({ ...k, phase: k.winner ? 'over' : 'morning', night: { ...R().night, died: v || null } }) },
+  openVote: () => step({ phase: 'vote' }),
+  closeVote: () => { const k = 'v' + R().round, t = tally(alive().map(p => pickOf(p.id, k)).filter(Boolean)); const top = t[0] && t[0][0] !== 'skip' && !(t[1] && t[1][1] === t[0][1]) ? t[0][0] : 'skip'; step({ phase: 'tally', verdict: { tally: t }, outcome: top }) },
+  revealVerdict: () => { const v = R().outcome === 'skip' ? null : R().outcome, k = kill(v, 'vote'); step({ ...k, phase: k.winner ? 'over' : 'verdict', verdict: { ...R().verdict, out: v || null } }) },
+  endGame: () => step({ phase: 'over', winner: R().winner || null }),
+  newGame: () => step({ phase: 'lobby', roles: null, alive: null, round: 0, night: null, verdict: null, winner: null, log: [] }),
   toggleAlive: id => { const al = { ...R().alive, [id]: !isAlive(id) }; saveState({ alive: al, winner: winnerNow(al) || null }) },
   setRole: (id, r) => saveState({ roles: { ...R().roles, [id]: r } }),
   clearPick: id => backend.remove(roomPath('picks', id)),
@@ -368,7 +378,7 @@ function vNarrator() {
     ${['seer', 'doctor'].map(x => `<div class="row" style="margin-top:8px"><span class="grow">${esc(ROLES[x].name)}</span><button class="sm" data-t="${x}">${st[x] ? 'On' : 'Off'}</button></div>`).join('')}
     <div class="row" style="margin-top:8px"><span class="grow">Show role when someone dies</span><button class="sm" data-t="reveal">${st.reveal ? 'On' : 'Off'}</button></div></div>`;
     html += `<div class="card"><b>${n} player${n === 1 ? '' : 's'} joined</b>${n ? '' : '<p class="dim">Waiting for players…</p>'}<table>${ps.map(p => `<tr><td>${esc(p.name)}</td><td class="r"><button class="sm ghost" data-kick="${esc(p.id)}">Remove</button></td></tr>`).join('')}</table></div>`;
-    return { html, dock: `<button class="primary" id="bdeal" ${n >= 3 ? '' : 'disabled'}>${n >= 3 ? 'Deal roles' : 'Need 3+ players'}</button>`, bind: bindN(maxW) };
+    return { html, dock: (vals(r.undo).length ? `<button id="bback" style="flex:0 0 auto">Back</button>` : '') + `<button class="primary" id="bdeal" ${n >= 3 ? '' : 'disabled'}>${n >= 3 ? 'Deal roles' : 'Need 3+ players'}</button>`, bind: bindN(maxW) };
   }
   // players table
   const showPick = ph === 'night' || ph === 'vote';
@@ -384,7 +394,8 @@ function vNarrator() {
   html += `<div class="row" style="margin-top:20px">${ph !== 'over' ? '<button class="sm ghost" id="bend">End game now</button>' : ''}<button class="sm ghost" id="bnew">New game, same players</button><button class="sm ghost" id="bleave">Close room</button></div>`;
   const missing = showPick ? alive().length - done : 0;
   const primary = { reveal: ['startNight', 'Start night 1'], night: ['endNight', missing ? `End night (${missing} still picking)` : 'End night'], dawn: ['revealMorning', 'Show morning on phones'], morning: ['openVote', 'Open the vote'], vote: ['closeVote', missing ? `Close vote (${missing} not voted)` : 'Close vote'], tally: ['revealVerdict', 'Show verdict on phones'], verdict: ['startNight', 'Start night ' + (r.round + 1)], over: ['newGame', 'New game'] }[ph];
-  const dock = primary ? `<button class="primary" data-act="${primary[0]}">${primary[1]}</button>` : '';
+  const back = vals(r.undo).length ? `<button id="bback" style="flex:0 0 auto" aria-label="Undo the last step">Back</button>` : '';
+  const dock = back + (primary ? `<button class="primary" data-act="${primary[0]}">${primary[1]}</button>` : '');
   return { html, dock, bind: bindN(0) };
 }
 const bindN = maxW => () => {
@@ -398,6 +409,7 @@ const bindN = maxW => () => {
   q('[data-role]', s => s.onchange = () => act.setRole(s.dataset.role, s.value));
   $('#sout') && ($('#sout').onchange = e => act.outcome(e.target.value));
   $('#bdeal') && ($('#bdeal').onclick = deal);
+  $('#bback') && ($('#bback').onclick = goBack);
   $('#bscript') && ($('#bscript').onclick = () => { S.scriptOpen = !S.scriptOpen; lset('nt_script', S.scriptOpen ? '1' : '0'); render() });
   $('#bcopy') && ($('#bcopy').onclick = () => navigator.clipboard?.writeText(location.origin + location.pathname + '#' + S.code).then(() => toast('Link copied'), () => toast('Copy failed')));
   $('#bend') && ($('#bend').onclick = act.endGame);
