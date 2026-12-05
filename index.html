@@ -270,7 +270,7 @@ function vHome() {
    <label for="jn">Your name</label><input id="jn" maxlength="16" autocomplete="nickname" placeholder="What friends call you" value="${esc(S.name)}">
    <p></p><button class="primary" id="bjoin" style="width:100%">Join</button></div>
   <div class="card"><h2>Narrate a game</h2><p class="dim">You run the night and don't play. Everyone else joins on their own phone.</p><button id="bhost" style="width:100%">Start a room</button></div>`,
-  bind() { $('#bjoin').onclick = () => join($('#jc').value, $('#jn').value); $('#bhost').onclick = hostGame; $('#jn').onkeydown = e => e.key === 'Enter' && $('#bjoin').click() } };
+  bind() { $('#bjoin').onclick = () => join($('#jc').value, $('#jn').value); $('#bhost').onclick = hostGame; $('#jn').onkeydown = e => { if (e.key === 'Enter') $('#bjoin').click() } } };
 }
 function header() {
   return `<div class="row" style="margin-bottom:8px"><span class="disp" style="font-size:26px">${esc(THEME.name)}</span><span class="grow"></span><span class="phase">${(() => { const p = R().phase, n = R().round; return ['night', 'dawn'].includes(p) ? PHASE[p] + ' ' + n : ['morning', 'vote', 'tally', 'verdict'].includes(p) ? 'Day ' + n + ' · ' + PHASE[p] : PHASE[p] || '' })()}</span></div>`;
