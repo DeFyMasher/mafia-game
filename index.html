@@ -57,6 +57,12 @@ td.r{text-align:right;white-space:nowrap}
 .wolf{color:var(--red);font-weight:800}
 .bar{height:10px;border-radius:6px;background:var(--red);margin-top:4px}
 .script{border-left:4px solid var(--moon);background:#241830}
+.read{border-left:4px solid var(--moon);background:#241830;padding:20px}
+.say{font-size:24px;line-height:1.3;font-weight:800;margin:6px 0 0;text-wrap:balance}
+.chip{display:inline-block;margin-top:12px;padding:6px 12px;border-radius:99px;background:var(--bg2);border:1px solid var(--line);font-weight:800;font-size:15px}
+.chip.ok{color:#14301f;background:var(--ok);border-color:var(--ok)}
+.detw>summary{list-style:none;cursor:pointer;text-align:center;padding:14px;border:1px dashed var(--line);border-radius:14px;color:var(--dim);font-weight:600;margin-top:18px}
+.detw>summary::-webkit-details-marker{display:none}
 .script li{margin:6px 0}
 .toast{position:fixed;left:50%;top:16px;transform:translateX(-50%);background:var(--moon);color:#1a0f21;font-weight:800;padding:10px 16px;border-radius:12px;z-index:9}
 .big{font-size:22px;font-weight:800}
@@ -173,7 +179,17 @@ async function saveState(patch) {
 function connect(code) {
   S.unsub && S.unsub(); S.code = code; sset('nt_code', code); S.room = null; S.loading = true; render();
   const timer = setTimeout(() => { if (S.loading) { S.loading = false; render(); toast('Still connecting…') } }, 10000);
-  S.unsub = backend.listen('rooms/' + code, v => { clearTimeout(timer); S.loading = false; S.room = v; render() });
+  S.unsub = backend.listen('rooms/' + code, v => { clearTimeout(timer); S.loading = false; S.room = v; render(); autoAdvance() });
+}
+function autoAdvance() {
+  const r = R(); if (!r || !isNarr()) return;
+  const buzz = () => { try { navigator.vibrate && navigator.vibrate([120, 60, 120]) } catch {} };
+  const k = pickKey(), a = alive();
+  if ((r.phase === 'night' || r.phase === 'vote') && a.length && a.every(p => pickOf(p.id)) && S.auto !== k) {
+    S.auto = k; buzz(); setTimeout(() => R()?.phase === r.phase && pickKey() === k && (r.phase === 'night' ? act.endNight() : act.closeVote()), 400);
+  }
+  const hp = r.hunter && S.room.picks?.[r.hunter], hk = 'h' + r.round + ':' + r.hunter;
+  if (hp && hp.key === 'h' + r.round && hp.target && S.auto !== hk) { S.auto = hk; buzz(); act.hunterShoot(hp.target) }
 }
 function leave() { S.unsub && S.unsub(); S.unsub = null; S.code = null; S.room = null; sset('nt_code', null); history.replaceState(null, '', location.pathname); render() }
 
@@ -285,21 +301,25 @@ async function confirmPick(a) {
 }
 
 /* ---------- script for the narrator (loose cues) ---------- */
-function script() {
-  const r = R(), n = r.night, rn = id => esc(nameOf(id));
-  const W = ROLES.wolf.name, Sx = ROLES.seer.name, D = ROLES.doctor.name;
+function readAloud() {
+  const r = R(), n = r.night || {}, nm = id => esc(nameOf(id)), rv = !!r.settings?.reveal;
+  const was = id => rv ? ' They were the ' + esc(ROLES[roleOf(id)]?.name) + '.' : '';
+  const shots = vals(r.log).filter(l => l.cause === 'hunter' && l.round === r.round).map(l => nm(vals(r.log).find(x => roleOf(x.id) === 'hunter')?.id) + ' takes ' + nm(l.id) + ' down with them.' + was(l.id)).join(' ');
+  const hunterWait = r.hunter ? nm(r.hunter) + ' was the ' + esc(ROLES.hunter.name) + '. ' + nm(r.hunter) + ', pick who you take down on your phone.' : '';
+  const a = alive().length, done = alive().filter(p => pickOf(p.id)).length;
+  const chip = (r.phase === 'night' || r.phase === 'vote') ? (done === a ? '<span class="chip ok">Everyone\'s in ✓</span>' : `<span class="chip">${done}/${a} ${r.phase === 'vote' ? 'voted' : 'picked'}</span>`) : r.hunter ? '<span class="chip">Waiting for the ' + esc(ROLES.hunter.name) + '</span>' : '';
   switch (r.phase) {
-    case 'lobby': return ['Welcome everyone to ' + esc(THEME.name) + '. Have them open the link and join with the code.', 'Set the number of ' + esc(ROLES.wolf.plural) + ', then deal roles.'];
-    case 'reveal': return ['"Look at your phone in secret. Press and hold the card to see who you are."', 'Explain: at night <b>everyone</b> taps a player, so nobody gives themselves away.', 'When everyone has looked, start the first night.'];
-    case 'night': return ['"Night falls on ' + esc(THEME.name) + '. Everyone close your eyes… and make your pick on your phone."', 'Optional: "' + esc(ROLES.wolf.plural) + ', open your eyes and find your pack." Then close.', 'Watch the check marks below. End the night when everyone has locked in.'];
-    case 'dawn': { const d = deathList(); return [d.length ? 'Paint the scene: how was <b>' + d.map(rn).join('</b> and <b>') + '</b> found? Where, what was left behind?' : n.target ? 'Tension: the ' + esc(ROLES.wolf.plural) + ' struck, but someone got there first. Nobody dies.' : 'A quiet night. Let them wonder why.', 'When you\'re ready, show the morning on everyone\'s phone.'] }
-    case 'morning': return [...(r.hunter ? ['<b>' + rn(r.hunter) + '</b> was the ' + esc(ROLES.hunter.name) + '. Ask who they take with them, then pick it below.'] : []), 'Let the town talk. The town\'s hunch is on their phones.', 'Open the vote when the arguing peaks.'];
-    case 'vote': return ['"Cast your vote on your phone. You can change it until I close the vote."', 'The tally updates live for everyone.'];
-    case 'tally': return [r.outcome !== 'skip' ? 'Drag it out: last words from <b>' + rn(r.outcome) + '</b>?' : 'The town couldn\'t agree. Nobody hangs today.', 'Then reveal the verdict on the phones.'];
-    case 'verdict': return [...(r.hunter ? ['<b>' + rn(r.hunter) + '</b> was the ' + esc(ROLES.hunter.name) + '. Ask who they take with them, then pick it below.'] : []), 'Close the day: "As the sun sets, the town goes home, a little emptier."', 'Start the next night.'];
-    case 'over': return ['Announce: ' + esc(TEAMS[r.winner]?.win || 'The game is over.'), 'Everyone\'s role is now on their phones. Start a new game with the same players?'];
+    case 'lobby': return { say: 'Welcome to ' + esc(THEME.name) + '. Open the link and join with code ' + esc(S.code) + '.', chip: `<span class="chip">${players().length} joined</span>` };
+    case 'reveal': return { say: 'Look at your phone in secret. Press and hold the card to see who you are.', note: 'Tap Next when everyone has looked.' };
+    case 'night': return { say: 'Night falls. Everyone close your eyes and make your pick on your phone.', note: 'The night ends by itself once everyone has picked.', chip };
+    case 'dawn': { const d = deathList(); return { say: 'Morning comes. ' + (d.length ? d.map(nm).join(' and ') + (d.length > 1 ? ' were' : ' was') + ' found dead.' + d.map(was).join('') : 'Everyone made it through the night.'), note: (vals(n.notes).some(x => ['doctor', 'witch'].includes(x)) ? 'Someone was saved tonight. ' : '') + 'Tap Next to show it on everyone\'s phone.' } }
+    case 'morning': return { say: hunterWait || shots || 'Talk it out. Who\'s acting suspicious?', note: r.hunter ? '' : (shots ? '' : 'Tap Next when it\'s time to vote.'), chip };
+    case 'vote': return { say: 'Vote on your phone. Votes are final.', note: 'The vote closes by itself once everyone has voted.', chip };
+    case 'tally': { const o = r.outcome; return { say: o && o !== 'skip' ? 'The town has spoken. ' + nm(o) + ' is out.' + (roleOf(o) === 'jester' ? '' : was(o)) : 'It\'s a tie. Nobody leaves town today.', note: 'Tap Next to show it on everyone\'s phone.' } }
+    case 'verdict': return { say: hunterWait || shots || 'The sun sets on ' + esc(THEME.name) + '.', note: r.hunter ? '' : 'Tap Next to start the night.', chip };
+    case 'over': { const w = TEAMS[r.winner]; return { say: w ? esc(w.title) + '. ' + esc(w.win) : 'The game is over.', note: 'Everyone can see all the roles on their phones now.' } }
   }
-  return [];
+  return { say: '' };
 }
 
 /* ---------- views ---------- */
@@ -344,7 +364,13 @@ function vPlayer() {
      ${inPack ? `<p class="wolf">${pack.length ? 'Your pack: ' + pack.map(p => esc(p.name)).join(', ') : 'You hunt alone.'}</p>` : ''}</div></div>` : '';
   const dead = !isAlive(ME) && rd;
   let html = header(), dock = '';
-  if (ph === 'lobby') html += `<div class="card"><h2>You're in, ${esc(me.name)}</h2><p class="dim">Waiting for the narrator to deal roles.</p></div><div class="card"><b>${players().length} in the room</b><p>${players().map(p => esc(p.name)).join(' · ')}</p></div>`;
+  const hk = 'h' + r.round, hp = S.room.picks?.[ME];
+  if (r.hunter === ME && ['morning', 'verdict', 'dawn', 'tally'].includes(ph) && !(hp && hp.key === hk)) {
+    if (S.selKey !== hk) { S.selKey = hk; S.sel = null }
+    html += `<div class="card" style="border-color:var(--red)"><h2>You're going down, ${esc(ROLES.hunter.name)}</h2><p>Pick who you take with you. Everyone is waiting.</p></div>${pickGrid(alive().map(p => p.id).filter(id => id !== ME))}`;
+    dock = `<button class="primary" id="bhunt" ${S.sel ? '' : 'disabled'}>${S.sel ? 'Take down ' + esc(nameOf(S.sel)) : 'Tap a player'}</button>`;
+  }
+  else if (ph === 'lobby') html += `<div class="card"><h2>You're in, ${esc(me.name)}</h2><p class="dim">Waiting for the narrator to deal roles.</p></div><div class="card"><b>${players().length} in the room</b><p>${players().map(p => esc(p.name)).join(' · ')}</p></div>`;
   else if (ph === 'reveal') html += `<h2 style="margin:10px 0">Your secret role</h2>${roleCard}<p class="dim small">Keep your screen away from others.</p>`;
   else if (ph === 'over') { const w = TEAMS[r.winner]; html += `<div class="card"><h2>${w ? esc(w.title) : 'Game over'}</h2><p>${esc(w?.win || '')}</p>${rd && w ? `<p class="big">${rd.team === r.winner ? 'You won.' : 'You lost.'}</p>` : ''}</div><div class="card"><table>${players().filter(p => roleOf(p.id)).map(p => `<tr><td class="${isAlive(p.id) ? '' : 'dead'}">${esc(p.name)}</td><td class="r ${isPack(p.id) ? 'wolf' : ''}">${esc(ROLES[roleOf(p.id)]?.name)}</td></tr>`).join('')}</table></div>`; }
   else if (dead && (ph === 'night' || ph === 'vote')) html += `<div class="card"><h2>You're out</h2><p class="dim">Stay quiet and enjoy the show. No peeking at others' phones.</p></div>`;
@@ -368,8 +394,8 @@ function vPlayer() {
     } else {
       const t = tally(alive().map(p => pickOf(p.id)).filter(Boolean)), max = Math.max(1, ...t.map(x => x[1]));
       const tl = `<div class="card"><b>Live tally</b>${t.length ? t.map(([id, c]) => `<div style="margin-top:8px"><div class="row"><span class="grow">${esc(nameOf(id))}</span><b>${c}</b></div><div class="bar" style="width:${c / max * 100}%"></div></div>`).join('') : '<p class="dim">No votes yet.</p>'}</div>`;
-      if (mine && !S.changing) { html += `<div class="card"><h2>Vote cast</h2><p>You voted for <b>${esc(nameOf(mine))}</b>.</p></div>` + tl; dock = `<button class="ghost" id="bchange">Change vote</button>` }
-      else { html += `<h2 style="margin:10px 0">Day ${r.round}: vote</h2><p>Who should leave town?</p>${pickGrid([...others, 'skip'])}` + tl; dock = `<button class="primary" id="bconf" ${S.sel ? '' : 'disabled'}>${S.sel ? 'Vote ' + esc(nameOf(S.sel)) : 'Tap a player'}</button>` }
+      if (mine && !S.changing) { html += `<div class="card"><h2>Vote cast</h2><p>You voted for <b>${esc(nameOf(mine))}</b>. Votes are final.</p></div>` + tl; dock = '' }
+      else { html += `<h2 style="margin:10px 0">Day ${r.round}: vote</h2><p>Who should leave town?</p>${pickGrid([...others, 'skip'])}` + tl; dock = `<button class="primary" id="bconf" ${S.sel ? '' : 'disabled'}>${S.sel ? 'Vote ' + esc(nameOf(S.sel)) + ' (final)' : 'Tap a player'}</button>` }
     }
   }
   else if (ph === 'dawn') html += `<div class="card"><h2>The sun is coming up</h2><p class="dim">Open your eyes and listen to the narrator.</p></div>`;
@@ -387,6 +413,7 @@ function vPlayer() {
   return { html, dock, bind() {
     document.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { S.sel = b.dataset.pick; render() });
     $('#bconf') && ($('#bconf').onclick = () => confirmPick());
+    $('#bhunt') && ($('#bhunt').onclick = () => S.sel && backend.set(roomPath('picks', ME), { key: 'h' + R().round, target: S.sel, at: Date.now(), act: 'hunt' }));
     document.querySelectorAll('[data-wa]').forEach(b => b.onclick = () => confirmPick(b.dataset.wa));
     $('#bchange') && ($('#bchange').onclick = () => { S.changing = true; S.sel = pickOf(ME); render() });
     $('#bleave') && ($('#bleave').onclick = leave);
@@ -399,9 +426,10 @@ function vNarrator() {
   const r = R(), ph = r.phase, ps = players(), st = r.settings || {}, k = pickKey();
   const link = location.origin + location.pathname + '#' + S.code;
   let html = header();
-  html += `<div class="card"><div class="row"><div class="grow"><div class="dim small">Room code</div><div class="code">${esc(S.code)}</div></div><button class="sm" id="bcopy">Copy link</button></div><p class="dim small" style="overflow-wrap:anywhere">${esc(link)}</p></div>`;
-  // script
-  html += `<div class="card script"><div class="row"><b class="grow">Narrator cues</b><button class="sm ghost" id="bscript">${S.scriptOpen ? 'Hide' : 'Show'}</button></div>${S.scriptOpen ? `<ul>${script().map(l => `<li>${l}</li>`).join('')}</ul>` : ''}</div>`;
+  const codeCard = `<div class="card"><div class="row"><div class="grow"><div class="dim small">Room code</div><div class="code">${esc(S.code)}</div></div><button class="sm" id="bcopy">Copy link</button></div><p class="dim small" style="overflow-wrap:anywhere">${esc(link)}</p></div>`;
+  const ra = readAloud();
+  const html0 = html + (['lobby', 'reveal'].includes(ph) ? codeCard : '') + `<div class="card read"><div class="dim small">Read aloud</div><p class="say">${ra.say}</p>${ra.note ? `<p class="dim small">${ra.note}</p>` : ''}${ra.chip || ''}</div>`;
+  html = ['lobby', 'reveal'].includes(ph) ? '' : codeCard;
   // results
   if (ph === 'dawn' && r.night) { const n = r.night;
     html += `<div class="card"><h2>Night ${r.round} results</h2>
@@ -434,7 +462,7 @@ function vNarrator() {
     html += `<details class="card" ${S.extrasOpen ? 'open' : ''} id="extras"><summary><b>Extras</b> <span class="dim small">${on ? on + ' on' : 'fun characters'}</span></summary>
     ${ex.map(x => `<div class="row" style="margin-top:12px;align-items:flex-start"><div class="grow"><b>${esc(ROLES[x].name)}</b><div class="dim small">${esc(ROLES[x].blurb)}</div></div><button class="sm" data-t="${x}">${st[x] ? 'On' : 'Off'}</button></div>`).join('')}</details>`;
     html += `<div class="card"><b>${n} player${n === 1 ? '' : 's'} joined</b>${n ? '' : '<p class="dim">Waiting for players…</p>'}<table>${ps.map(p => `<tr><td>${esc(p.name)}</td><td class="r"><button class="sm ghost" data-kick="${esc(p.id)}">Remove</button></td></tr>`).join('')}</table></div>`;
-    return { html, dock: (vals(r.undo).length ? `<button id="bback" style="flex:0 0 auto">Back</button>` : `<button id="bhome" style="flex:0 0 auto">Back</button>`) + `<button class="primary" id="bdeal" ${n >= 3 ? '' : 'disabled'}>${n >= 3 ? 'Deal roles' : 'Need 3+ players'}</button>`, bind: bindN(maxW) };
+    return { html: html0 + html, dock: (vals(r.undo).length ? `<button id="bback" style="flex:0 0 auto">Back</button>` : `<button id="bhome" style="flex:0 0 auto">Back</button>`) + `<button class="primary" id="bdeal" ${n >= 3 ? '' : 'disabled'}>${n >= 3 ? 'Deal roles' : 'Need 3+ players'}</button>`, bind: bindN(maxW) };
   }
   // players table
   const showPick = ph === 'night' || ph === 'vote';
@@ -448,10 +476,12 @@ function vNarrator() {
   const log = vals(r.log);
   if (log.length) html += `<div class="card"><b>History</b>${log.map(l => `<p class="small">${l.cause === 'vote' ? 'Day' : 'Round'} ${l.round}: ${esc(nameOf(l.id))} (${esc(ROLES[roleOf(l.id)]?.name)}) ${{ night: 'killed at night', vote: 'voted out', hunter: 'shot by the ' + esc(ROLES.hunter.name) }[l.cause] || 'out'}</p>`).join('')}</div>`;
   html += `<div class="row" style="margin-top:20px">${ph !== 'over' ? '<button class="sm ghost" id="bend">End game now</button>' : ''}<button class="sm ghost" id="bnew">New game, same players</button><button class="sm ghost" id="bleave">Close room</button></div>`;
+  html = html0 + `<details class="detw" id="det" ${S.details ? 'open' : ''}><summary>${S.details ? 'Hide details' : 'Details and fixes'}</summary>${html}</details>`;
   const missing = showPick ? alive().length - done : 0;
-  const primary = { reveal: ['startNight', 'Start night 1'], night: ['endNight', missing ? `End night (${missing} still picking)` : 'End night'], dawn: ['revealMorning', 'Show morning on phones'], morning: ['openVote', 'Open the vote'], vote: ['closeVote', missing ? `Close vote (${missing} not voted)` : 'Close vote'], tally: ['revealVerdict', 'Show verdict on phones'], verdict: ['startNight', 'Start night ' + (r.round + 1)], over: ['newGame', 'New game'] }[ph];
+  const primary = { reveal: ['startNight', 'Next: start the night'], night: ['endNight', `End night now (${missing} waiting)`, 1], dawn: ['revealMorning', 'Next: show the morning'], morning: ['openVote', 'Next: open the vote'], vote: ['closeVote', `Close vote now (${missing} waiting)`, 1], tally: ['revealVerdict', 'Next: show the verdict'], verdict: ['startNight', 'Next: start night ' + (r.round + 1)], over: ['newGame', 'New game'] }[ph];
+  if (primary && r.hunter && ['morning', 'verdict'].includes(ph)) primary[2] = 1;
   const back = vals(r.undo).length ? `<button id="bback" style="flex:0 0 auto" aria-label="Undo the last step">Back</button>` : '';
-  const dock = back + (primary ? `<button class="primary" data-act="${primary[0]}">${primary[1]}</button>` : '');
+  const dock = back + (primary ? `<button class="${primary[2] ? '' : 'primary'}" data-act="${primary[0]}">${primary[1]}</button>` : '');
   return { html, dock, bind: bindN(0) };
 }
 const bindN = maxW => () => {
@@ -468,6 +498,7 @@ const bindN = maxW => () => {
   q('[data-death]', b => b.onclick = () => act.toggleDeath(b.dataset.death));
   $('#bshoot') && ($('#bshoot').onclick = () => act.hunterShoot($('#shunt').value));
   $('#bnoshoot') && ($('#bnoshoot').onclick = act.hunterSkip);
+  $('#det') && ($('#det').ontoggle = e => { if (S.details !== e.target.open) { S.details = e.target.open; render() } });
   $('#extras') && ($('#extras').ontoggle = e => { S.extrasOpen = e.target.open });
   $('#bback') && ($('#bback').onclick = goBack);
   $('#bhome') && ($('#bhome').onclick = async () => { if (!players().length) { try { await backend.remove('rooms/' + S.code); localStorage.removeItem('nt_narr') } catch {} } leave() });
