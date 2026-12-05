@@ -378,7 +378,7 @@ function vNarrator() {
     ${['seer', 'doctor'].map(x => `<div class="row" style="margin-top:8px"><span class="grow">${esc(ROLES[x].name)}</span><button class="sm" data-t="${x}">${st[x] ? 'On' : 'Off'}</button></div>`).join('')}
     <div class="row" style="margin-top:8px"><span class="grow">Show role when someone dies</span><button class="sm" data-t="reveal">${st.reveal ? 'On' : 'Off'}</button></div></div>`;
     html += `<div class="card"><b>${n} player${n === 1 ? '' : 's'} joined</b>${n ? '' : '<p class="dim">Waiting for players…</p>'}<table>${ps.map(p => `<tr><td>${esc(p.name)}</td><td class="r"><button class="sm ghost" data-kick="${esc(p.id)}">Remove</button></td></tr>`).join('')}</table></div>`;
-    return { html, dock: (vals(r.undo).length ? `<button id="bback" style="flex:0 0 auto">Back</button>` : '') + `<button class="primary" id="bdeal" ${n >= 3 ? '' : 'disabled'}>${n >= 3 ? 'Deal roles' : 'Need 3+ players'}</button>`, bind: bindN(maxW) };
+    return { html, dock: (vals(r.undo).length ? `<button id="bback" style="flex:0 0 auto">Back</button>` : `<button id="bhome" style="flex:0 0 auto">Back</button>`) + `<button class="primary" id="bdeal" ${n >= 3 ? '' : 'disabled'}>${n >= 3 ? 'Deal roles' : 'Need 3+ players'}</button>`, bind: bindN(maxW) };
   }
   // players table
   const showPick = ph === 'night' || ph === 'vote';
@@ -410,6 +410,7 @@ const bindN = maxW => () => {
   $('#sout') && ($('#sout').onchange = e => act.outcome(e.target.value));
   $('#bdeal') && ($('#bdeal').onclick = deal);
   $('#bback') && ($('#bback').onclick = goBack);
+  $('#bhome') && ($('#bhome').onclick = async () => { if (!players().length) { try { await backend.remove('rooms/' + S.code); localStorage.removeItem('nt_narr') } catch {} } leave() });
   $('#bscript') && ($('#bscript').onclick = () => { S.scriptOpen = !S.scriptOpen; lset('nt_script', S.scriptOpen ? '1' : '0'); render() });
   $('#bcopy') && ($('#bcopy').onclick = () => navigator.clipboard?.writeText(location.origin + location.pathname + '#' + S.code).then(() => toast('Link copied'), () => toast('Copy failed')));
   $('#bend') && ($('#bend').onclick = act.endGame);
